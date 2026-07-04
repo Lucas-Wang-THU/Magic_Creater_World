@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
+
+logger = logging.getLogger(__name__)
 
 from worldforger.llm import chat_completion, chat_completion_stream, drain_timing_log, drain_token_usage
 from worldforger.schemas import StoryChapter, StoryPerson, World
 from worldforger.story.story_prompts import (
     build_chapter_summary_user_payload,
     build_character_state_user_payload,
+    build_prev_summary_user_payload,
+    chapter_prev_summary_system,
     build_consistency_check_user_payload,
     build_hard_context,
     build_kg_extraction_user_payload,
@@ -1892,7 +1897,14 @@ async def _try_update_runtime_states(world: World, chapter_id: str, manuscript_t
             max_tokens=2048,
             timing_label="runtime_state_update",
         )
-        data = _json.loads(reply.strip())
+        if not reply or not reply.strip():
+            logger.warning("runtime_states LLM 返回为空，chapter_id=%s", chapter_id)
+            return "角色状态：LLM 返回为空，已跳过"
+        try:
+            data = _json.loads(_repair_llm_json(reply.strip()))
+        except _json.JSONDecodeError as e:
+            logger.warning("runtime_states JSON 解析失败：%s，原始返回：%r", e, reply[:500])
+            return f"角色状态：JSON 解析失败（{e}）"
         if not isinstance(data, dict):
             return "角色状态：LLM 返回非 JSON 格式"
         for char_id, updates in data.items():
@@ -1943,6 +1955,82 @@ async def _try_index_chapter(world: World, chapter_id: str, manuscript_text: str
         return ""
     except Exception as e:
         return f"RAG 索引：{e}"
+
+
+async def regenerate_chapter_context(world: World, chapter_id: str) -> dict[str, object]:
+    """重新生成本章上下文：摘要卡片、角色运行时状态、RAG 索引，并为下一章生成前情摘要与 RAG 检索。"""
+    from worldforger.chapter_indexer import ChapterIndexer
+
+    ch = next((c for c in world.story.chapters if c.id == chapter_id), None)
+    if ch is None:
+        raise ValueError("chapter not found")
+
+    ms_path = manuscript_path(world.meta.id, chapter_id)
+    manuscript_text = read_text(ms_path) if ms_path.exists() else ""
+    if not manuscript_text.strip():
+        raise ValueError("当前章节暂无正文，无法重新总结")
+
+    errors: dict[str, str] = {}
+
+    # 1) 本章摘要卡片、角色运行时状态、RAG 索引并发执行
+    summary_err, runtime_err, index_err = await asyncio.gather(
+        _try_generate_summary_card(world, chapter_id, manuscript_text),
+        _try_update_runtime_states(world, chapter_id, manuscript_text),
+        _try_index_chapter(world, chapter_id, manuscript_text),
+    )
+    if summary_err:
+        errors["summary_card"] = summary_err
+    if runtime_err:
+        errors["runtime_states"] = runtime_err
+    if index_err:
+        errors["rag_index"] = index_err
+
+    # 2) 为下一章生成前情摘要 + RAG 检索
+    prev_summary = ""
+    rag_chunks: list[dict] = []
+    ordered = sorted_chapters(world)
+    idx = next((i for i, c in enumerate(ordered) if c.id == chapter_id), -1)
+    next_ch = ordered[idx + 1] if 0 <= idx < len(ordered) - 1 else None
+
+    if next_ch:
+        # 前情摘要
+        try:
+            prev_cards = summaries_before(world.meta.id, next_ch.id, limit=5, world=world)
+            system = chapter_prev_summary_system(world)
+            user = build_prev_summary_user_payload(
+                world, next_ch=next_ch, current_ch=ch, prev_cards=prev_cards
+            )
+            prev_summary = await chat_completion(
+                [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                temperature=0.4,
+                max_tokens=1024,
+                timing_label="prev_summary",
+            )
+            prev_summary = (prev_summary or "").strip()
+            next_ch.prev_summary = prev_summary
+        except Exception as e:
+            errors["prev_summary"] = f"前情摘要：{e}"
+
+        # RAG 检索（以下一章细纲/标题/读者简介作为 query）
+        try:
+            beat_text = read_text(beat_path(world.meta.id, next_ch.id)) if beat_path(world.meta.id, next_ch.id).exists() else ""
+            if not beat_text.strip():
+                beat_text = "\n".join(
+                    p for p in [next_ch.title, next_ch.reader_synopsis, next_ch.author_notes] if p
+                ).strip()
+            rag_chunks = await _try_retrieve_rag_chunks(world, next_ch.id, beat_text)
+        except Exception as e:
+            errors["rag_retrieval"] = f"RAG 检索：{e}"
+    else:
+        errors["next_chapter"] = "没有下一章，仅更新了本章内容"
+
+    return {
+        "chapter_id": chapter_id,
+        "next_chapter_id": next_ch.id if next_ch else None,
+        "prev_summary": prev_summary,
+        "rag_chunks": rag_chunks,
+        "errors": errors,
+    }
 
 
 # ── 收尾：叙事知识图谱提取 ─────────────────────────────────

@@ -503,6 +503,8 @@ document.addEventListener("keydown", function(e) {
   if (e.key === "Escape") {
     const overlay = $("charDetailOverlay");
     if (overlay && !overlay.classList.contains("hidden")) closeCharDetail();
+    const ccrgOverlay = $("chapterContextRegenOverlay");
+    if (ccrgOverlay && !ccrgOverlay.classList.contains("hidden")) closeChapterContextRegen();
   }
 });
 
@@ -5297,6 +5299,14 @@ function _bindWebnovelPanelToggleSync() {
   }
 }
 
+function _syncAllChapterSelects(cid) {
+  if (!cid) return;
+  for (const id of ["storyBeatChapterSelect","storyMsChapterSelect","storyWriteChapterSelect","storyChatChapterSelect","storyAuditChapterSelect","storyPolishChapterSelect"]) {
+    const el = $(id);
+    if (el && [...el.options].some(o => o.value === cid)) el.value = cid;
+  }
+}
+
 function refreshStoryChapterSelects(chaptersDisplay) {
   const chapters = sortedStoryChapters();
   const displayMap = new Map();
@@ -5323,6 +5333,11 @@ function refreshStoryChapterSelects(chaptersDisplay) {
     const el = $(id);
     if (!el) continue;
     el.innerHTML = chapters.length ? opts : empty;
+  }
+  // Sync values across all chapter selects
+  const currentCid = state.storyActiveChapterId || $("storyMsChapterSelect")?.value || $("storyWriteChapterSelect")?.value || "";
+  if (currentCid && chapters.some(c => c.id === currentCid)) {
+    _syncAllChapterSelects(currentCid);
   }
   const active =
     $("storyChatChapterSelect")?.value ||
@@ -5608,6 +5623,106 @@ function renderChapterSummaryCard(chapterId) {
     }
     tagsEl.innerHTML = tagsHtml;
   }
+}
+
+
+// ── 章节上下文重新生成（摘要/角色状态/RAG/下一章前情摘要）─────
+
+async function regenerateChapterContext() {
+  const cid = $("storyMsChapterSelect")?.value || state.storyActiveChapterId;
+  if (!cid || !state.world?.meta?.id) return toast("请先选择章节");
+  const wid = state.world.meta.id;
+  const btn = $("btnRegenChapterContext");
+  const originalText = btn?.innerHTML;
+  if (btn) { btn.disabled = true; btn.innerHTML = `<span class="ms" aria-hidden="true">refresh</span> 生成中…`; }
+  try {
+    const res = await api(`/api/worlds/${wid}/story/chapters/${encodeURIComponent(cid)}/regenerate-context`, {
+      method: "POST",
+    });
+    state.world = res.world;
+    renderChapterSummaryCard(cid);
+    renderRuntimeStates();
+    refreshStoryContextPanel();
+    void updateRagStatusDot();
+    openChapterContextRegen(res);
+    toast("本章上下文已重新生成");
+  } catch (e) {
+    toast("重新生成失败：" + (e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = originalText; }
+  }
+}
+window.regenerateChapterContext = regenerateChapterContext;
+
+function openChapterContextRegen(res) {
+  const overlay = $("chapterContextRegenOverlay");
+  const body = $("chapterContextRegenBody");
+  if (!overlay || !body) return;
+  overlay.classList.remove("hidden");
+  body.innerHTML = renderChapterContextRegenHtml(res);
+}
+window.openChapterContextRegen = openChapterContextRegen;
+
+function closeChapterContextRegen() {
+  $("chapterContextRegenOverlay")?.classList.add("hidden");
+}
+window.closeChapterContextRegen = closeChapterContextRegen;
+
+function renderChapterContextRegenHtml(res) {
+  const prevSummary = res.prev_summary || "";
+  const ragChunks = Array.isArray(res.rag_chunks) ? res.rag_chunks : [];
+  const errors = res.errors || {};
+  const errorEntries = Object.entries(errors).filter(([_, v]) => v);
+  const chars = (state.world?.characters?.entities || []).filter(e => e && e.runtime_state && Object.keys(e.runtime_state).length);
+
+  const prevBlock = prevSummary
+    ? `<div class="ccrg-card">${escapeHtml(prevSummary).replace(/\n/g, "<br>")}</div>`
+    : `<div class="ccrg-card ccrg-empty">未生成前情摘要（可能没有下一章或生成失败）</div>`;
+
+  const ragBlock = ragChunks.length
+    ? `<div class="ccrg-chunk-list">${ragChunks.map((c) => {
+        const meta = c.metadata || {};
+        const label = meta.source_type === "character" ? `人物卡「${escapeHtml(meta.character_name || "")}」` :
+          meta.source_type === "world_md" ? `世界观` :
+          `第 ${meta.chapter_order || "?"} 章「${escapeHtml(meta.chapter_title || "")}」`;
+        return `<div class="ccrg-chunk">
+          <div class="ccrg-chunk-meta"><span class="ms" aria-hidden="true">find_in_page</span>${escapeHtml(label)} · ${escapeHtml(meta.unit_type || "片段")}</div>
+          <div class="ccrg-chunk-text">${escapeHtml(c.text || c.content || "")}</div>
+        </div>`;
+      }).join("")}</div>`
+    : `<div class="ccrg-card ccrg-empty">未检索到相关片段</div>`;
+
+  const stateBlock = chars.length
+    ? `<div class="ccrg-state-list">${chars.map((e) => {
+        const rs = e.runtime_state || {};
+        return `<div class="ccrg-state-item">
+          <span class="ccrg-state-name">${escapeHtml(e.name || e.id || "?")}</span>
+          <span class="ccrg-state-loc"><span class="ms" aria-hidden="true" style="font-size:13px">place</span>${escapeHtml(rs.current_location || "—")}</span>
+          <span class="ccrg-state-emo"><span class="ms" aria-hidden="true" style="font-size:13px">mood</span>${escapeHtml(rs.emotional_state || "—")}</span>
+          <span class="ccrg-state-goal"><span class="ms" aria-hidden="true" style="font-size:13px">flag</span>${escapeHtml(rs.current_goal || "—")}</span>
+        </div>`;
+      }).join("")}</div>`
+    : `<div class="ccrg-card ccrg-empty">暂无角色运行时状态</div>`;
+
+  const errorBlock = errorEntries.length
+    ? `<div class="ccrg-errors"><strong>部分步骤出现异常：</strong><ul>${errorEntries.map(([k, v]) => `<li>${escapeHtml(k)}：${escapeHtml(v)}</li>`).join("")}</ul></div>`
+    : "";
+
+  return `
+    <div class="ccrg-section">
+      <div class="ccrg-section-title"><span class="ms" aria-hidden="true">auto_stories</span>下一章前情摘要</div>
+      ${prevBlock}
+    </div>
+    <div class="ccrg-section">
+      <div class="ccrg-section-title"><span class="ms" aria-hidden="true">manage_search</span>RAG 检索结果（${ragChunks.length} 条）</div>
+      ${ragBlock}
+    </div>
+    <div class="ccrg-section">
+      <div class="ccrg-section-title"><span class="ms" aria-hidden="true">group</span>角色运行时状态（${chars.length} 人）</div>
+      ${stateBlock}
+    </div>
+    ${errorBlock}
+  `;
 }
 
 
@@ -6256,7 +6371,10 @@ async function savePolishToggle(sourceId) {
 	    const chapters = sortedStoryChapters();
 	    const activeId = state.storyActiveChapterId;
 	    const activeIdx = chapters.findIndex(c => c.id === activeId);
-	    if (activeIdx > 0) {
+	    const activeChapter = chapters[activeIdx];
+	    if (activeChapter?.prev_summary) {
+	      prevBody.innerHTML = `<strong>前情摘要（为 ${escapeHtml(formatStoryChapterLabel(activeChapter))} 生成）</strong><br>${escapeHtml(activeChapter.prev_summary)}`;
+	    } else if (activeIdx > 0) {
 	      let found = null;
 	      for (let i = activeIdx - 1; i >= Math.max(0, activeIdx - 5); i--) {
 	        const pc = chapters[i];
@@ -6347,13 +6465,13 @@ function initStoryPanelBindings() {
   bindStoryEditorPreview("storyManuscriptEdit", "storyManuscriptPreview", "storyAuthorView");
   $("storyBeatChapterSelect")?.addEventListener("change", () => {
     const cid = $("storyBeatChapterSelect")?.value;
-    if (cid) state.storyActiveChapterId = cid;
+    if (cid) { state.storyActiveChapterId = cid; _syncAllChapterSelects(cid); }
     renderStoryChapterNav(cid);
     void loadStoryBeat();
   });
   $("storyMsChapterSelect")?.addEventListener("change", () => {
     const cid = $("storyMsChapterSelect")?.value;
-    if (cid) state.storyActiveChapterId = cid;
+    if (cid) { state.storyActiveChapterId = cid; _syncAllChapterSelects(cid); }
     renderStoryChapterNav(cid);
     void loadStoryManuscript();
   });
@@ -6574,6 +6692,8 @@ function initStoryPanelBindings() {
       toast("保存失败：" + e.message);
     }
   });
+
+  $("btnRegenChapterContext")?.addEventListener("click", () => void regenerateChapterContext());
 
   $("btnStoryAddChapter")?.addEventListener("click", async () => {
     if (!state.world) return toast("请先选择世界");
@@ -7419,16 +7539,7 @@ async function generateStoryManuscriptFromUI(opts = {}) {
 
       storyMetaToForm();
       state.storyActiveChapterId = cid;
-      for (const selId of [
-        "storyBeatChapterSelect",
-        "storyMsChapterSelect",
-        "storyWriteChapterSelect",
-        "storyChatChapterSelect",
-      ]) {
-        const el = $(selId);
-        if (el) el.value = cid;
-      }
-      if ($("storyMsChapterSelect")) $("storyMsChapterSelect").value = cid;
+      _syncAllChapterSelects(cid);
       setDirty(false);
       const polishMsg = polishRounds > 0 ? `，已润色 ${polishRounds} 轮` : "";
       toast(`文稿已生成（约 ${fullText.length} 字${polishMsg}）`);
@@ -7442,16 +7553,7 @@ async function generateStoryManuscriptFromUI(opts = {}) {
       state.world = res.world;
       storyMetaToForm();
       state.storyActiveChapterId = cid;
-      for (const selId of [
-        "storyBeatChapterSelect",
-        "storyMsChapterSelect",
-        "storyWriteChapterSelect",
-        "storyChatChapterSelect",
-      ]) {
-        const el = $(selId);
-        if (el) el.value = cid;
-      }
-      if ($("storyMsChapterSelect")) $("storyMsChapterSelect").value = cid;
+      _syncAllChapterSelects(cid);
       if ($("storyManuscriptEdit")) $("storyManuscriptEdit").value = res.reply || "";
       updateStoryMarkdownPreview(
         "storyManuscriptPreview",
@@ -8816,10 +8918,10 @@ async function init() {
       toast(e.message);
       return;
     }
-    // Auto-save manuscript edits if the editor has been modified
+    // Auto-save manuscript edits ONLY if editor has actual content (was loaded)
     const msEdit = $("storyManuscriptEdit");
     const msChapter = $("storyMsChapterSelect")?.value;
-    if (msEdit && msChapter && state.world?.meta?.id) {
+    if (msEdit && msChapter && state.world?.meta?.id && msEdit.value.trim()) {
       try {
         await api(
           `/api/worlds/${state.world.meta.id}/story/chapters/${encodeURIComponent(msChapter)}/manuscript`,
@@ -8827,9 +8929,9 @@ async function init() {
         );
       } catch (_) { /* best-effort */ }
     }
-    // Save macro outline if edited
+    // Save macro outline ONLY if editor has actual content (was loaded)
     const macroEdit = $("storyMacroEdit");
-    if (macroEdit && state.world?.meta?.id) {
+    if (macroEdit && state.world?.meta?.id && macroEdit.value.trim()) {
       try {
         await api(
           `/api/worlds/${state.world.meta.id}/story/macro-outline`,

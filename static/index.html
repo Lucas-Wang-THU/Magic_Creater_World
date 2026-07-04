@@ -1449,6 +1449,12 @@
                   <span class="muted tiny" id="storySummaryCardHook"></span>
                 </div>
               </div>
+              <div class="story-chapter-context-toolbar row">
+                <button type="button" class="ghost btn-ic" id="btnRegenChapterContext">
+                  <span class="ms" aria-hidden="true">refresh</span>重新生成本章上下文
+                </button>
+                <span class="muted tiny">总结本章、更新角色状态、重建 RAG 索引，并为下一章生成前情摘要与检索</span>
+              </div>
               <div class="story-wb-split">
                 <div class="story-wb-editor-col">
                   <div class="row">
@@ -1823,6 +1829,21 @@
     <div class="command-palette" role="dialog" aria-modal="true" aria-label="命令面板">
       <input type="text" class="command-palette-input" id="commandPaletteInput" placeholder="输入命令或视图名称…" autocomplete="off" />
       <div class="command-palette-list" id="commandPaletteList"></div>
+    </div>
+  </div>
+
+  <!-- Chapter Context Regeneration Overlay -->
+  <div id="chapterContextRegenOverlay" class="char-detail-overlay hidden" onclick="if(event.target===this)window.closeChapterContextRegen()">
+    <div class="char-detail-panel" id="chapterContextRegenPanel" onclick="event.stopPropagation()">
+      <div class="char-detail-head">
+        <h2 class="char-detail-name">本章上下文已重新生成</h2>
+        <button class="char-detail-close" onclick="window.closeChapterContextRegen()" title="关闭 (Esc)">
+          <span class="ms" aria-hidden="true" style="font-size:20px">close</span>
+        </button>
+      </div>
+      <div class="char-detail-body" id="chapterContextRegenBody">
+        <p class="muted" style="padding:20px;text-align:center">点击章节页的「重新生成本章上下文」按钮后，结果将显示在这里。</p>
+      </div>
     </div>
   </div>
 

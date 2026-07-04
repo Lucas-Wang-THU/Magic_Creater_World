@@ -213,6 +213,21 @@ class ChapterIndexer:
             self._global_clients[self.world_id] = chromadb.PersistentClient(path=str(self._index_dir))
         return self._global_clients[self.world_id]
 
+    def _reset_index(self) -> None:
+        """Delete and recreate the ChromaDB collection to recover from corruption."""
+        import shutil
+        # Close existing client
+        client = self._global_clients.pop(self.world_id, None)
+        if client is not None:
+            try: client._system.stop()
+            except Exception: pass
+        # Delete index directory
+        if self._index_dir.exists():
+            shutil.rmtree(str(self._index_dir), ignore_errors=True)
+        self._index_dir.mkdir(parents=True, exist_ok=True)
+        import gc; gc.collect()
+        print(f"[MCW-RAG] ChromaDB index reset for world {self.world_id}")
+
     @classmethod
     def close_world(cls, world_id: str) -> None:
         """Close and release the ChromaDB client for a world (frees file locks)."""
@@ -573,8 +588,16 @@ class ChapterIndexer:
                 where=where if where else None,
                 include=["documents", "metadatas", "distances"],
             )
-        except Exception:
+        except Exception as e:
+            err_msg = str(e)
             logger.exception("ChromaDB query failed")
+            # Auto-recover from HNSW index corruption: delete and rebuild
+            if "hnsw" in err_msg.lower() or "backfill" in err_msg.lower() or "compactor" in err_msg.lower():
+                logger.warning("ChromaDB index appears corrupted, resetting...")
+                try:
+                    self._reset_index()
+                except Exception:
+                    logger.exception("Failed to reset ChromaDB index")
             return []
 
         ids = results.get("ids", [[]])[0]

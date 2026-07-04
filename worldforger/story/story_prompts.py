@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import json
 
 from worldforger.creative_modes import normalize_creative_mode, outline_mode_addon
-from worldforger.schemas import StoryPerson, World
+from worldforger.schemas import StoryChapter, StoryPerson, World
 from worldforger.story.story_store import resolve_unit_label, sorted_chapters
 from worldforger.world_store import world_context_for_prompt
 
@@ -550,6 +550,51 @@ def build_chapter_summary_user_payload(
     if len(body) > 16000:
         body = body[:16000] + "\n…(文稿已截断)"
     parts.append(f"\n【{unit}正文（截断）】\n{body}")
+    return "\n".join(parts)
+
+
+def chapter_prev_summary_system(world: World) -> str:
+    unit = resolve_unit_label(world)
+    return (
+        f"你是叙事上下文整理助手。请基于已提供的前面{unit}摘要，为即将撰写的下一{unit}生成一份「前情摘要」。\n"
+        "要求：\n"
+        "- 概括主线进展、关键角色当前状态与位置、未解决的悬念/伏笔。\n"
+        "- 突出与下一章标题/细纲相关的信息，便于作者接着写。\n"
+        "- 控制在 300 字以内，语言简洁连贯。\n"
+        "- 不要输出 JSON、不要分点，只输出一段连续的摘要文本。\n"
+    )
+
+
+def build_prev_summary_user_payload(
+    world: World,
+    *,
+    next_ch: StoryChapter,
+    current_ch: StoryChapter,
+    prev_cards: list[dict],
+) -> str:
+    unit = resolve_unit_label(world)
+    parts = [
+        f"为下一{unit}撰写前情摘要。",
+        f"\n【下一{unit}信息】id={next_ch.id}，order={next_ch.order}，标题={next_ch.title}",
+    ]
+    if next_ch.reader_synopsis:
+        parts.append(f"读者简介：{next_ch.reader_synopsis}")
+    if next_ch.author_notes:
+        parts.append(f"作者备注：{next_ch.author_notes}")
+    parts.append(f"\n【当前{unit}】id={current_ch.id}，order={current_ch.order}，标题={current_ch.title}")
+    if current_ch.summary_card:
+        sc = current_ch.summary_card
+        parts.append(f"主要事件：{sc.main_events or ''}")
+        if sc.ending_hook:
+            parts.append(f"结尾钩子：{sc.ending_hook}")
+    if prev_cards:
+        parts.append(f"\n【再往前{unit}摘要】")
+        for card in prev_cards:
+            title = card.get("title") or card.get("chapter_id") or "?"
+            main = card.get("main_events") or ""
+            hook = card.get("ending_hook") or ""
+            parts.append(f"- {title}：{main}" + (f"（钩子：{hook}）" if hook else ""))
+    parts.append("\n请直接输出前情摘要文本。")
     return "\n".join(parts)
 
 

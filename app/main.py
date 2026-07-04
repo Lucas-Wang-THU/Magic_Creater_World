@@ -42,6 +42,7 @@ from worldforger.story.story_service import (
     generate_macro_outline,
     generate_manuscript,
     generate_manuscript_stream,
+    regenerate_chapter_context,
     remove_chapter,
     try_import_legacy,
 )
@@ -1496,6 +1497,31 @@ async def api_story_generate_manuscript(
         "world": w.model_dump(mode="json"),
         "timing_breakdown": timing_breakdown,
         "polish_rounds": ch.polish_rounds if ch else 0,
+    }
+
+
+@app.post("/api/worlds/{world_id}/story/chapters/{chapter_id}/regenerate-context")
+async def api_regenerate_chapter_context(world_id: str, chapter_id: str) -> dict[str, Any]:
+    """重新生成本章上下文：摘要卡片、角色运行时状态、RAG 索引，并为下一章生成前情摘要与 RAG 检索。"""
+    w = _story_world_or_404(world_id)
+    if not any(c.id == chapter_id for c in w.story.chapters):
+        raise HTTPException(status_code=404, detail="chapter not found")
+    try:
+        result = await regenerate_chapter_context(w, chapter_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"upstream error: {e}") from e
+    w.bump_version()
+    save_world(w, export_markdown=False)
+    return {
+        "ok": True,
+        "world": w.model_dump(mode="json"),
+        "chapter_id": result["chapter_id"],
+        "next_chapter_id": result.get("next_chapter_id"),
+        "prev_summary": result["prev_summary"],
+        "rag_chunks": result["rag_chunks"],
+        "errors": result["errors"],
     }
 
 

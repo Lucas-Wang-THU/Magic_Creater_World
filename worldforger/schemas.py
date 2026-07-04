@@ -788,6 +788,7 @@ class StoryChapter(BaseModel):
     reader_synopsis: str = ""
     author_notes: str = ""
     summary_card: ChapterSummaryCard | None = Field(default=None, description="本章收尾摘要卡片")
+    prev_summary: str = Field(default="", description="为下一章/本章生成的前情摘要（前面章节的浓缩上下文）")
     consistency_report: ConsistencyReport | None = Field(default=None, description="一致性审校报告")
     sentiment_log: SentimentLog | None = Field(default=None, description="情感弧线日志")
     # Layer 4: Polisher

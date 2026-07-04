@@ -207,7 +207,10 @@ def reconcile_macro_outline_chapters(world: World, content: str) -> tuple[World,
         by_order[order] = chapter
         existing_ids.add(cid)
         write_text(beat_path(world.meta.id, cid), f"# {title}\n\n（细纲）\n")
-        write_text(manuscript_path(world.meta.id, cid), f"# {title}\n\n")
+        # Only create manuscript placeholder if file doesn't exist yet
+        ms_path = manuscript_path(world.meta.id, cid)
+        if not ms_path.exists():
+            write_text(ms_path, f"# {title}\n\n")
         notes.append(f"粗纲新增第 {order} 章：{cid}（{title}）")
 
     world.story.chapters.sort(key=lambda c: (c.order, c.id))
