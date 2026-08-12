@@ -364,6 +364,7 @@ class ChapterSummaryCard(BaseModel):
     foreshadowing_planted: list[str] = Field(default_factory=list, description="本章新埋设的伏笔 id 列表")
     foreshadowing_resolved: list[str] = Field(default_factory=list, description="本章回收的伏笔 id 列表")
     ending_hook: str = Field(default="", description="结尾钩子（本章结束时未解决的悬念，下一章需承接）")
+    ending_excerpt: str = Field(default="", description="本章结尾原文回声（约400字，由程序从正文末尾规则截取，非 LLM 生成）")
 
 
 class CharacterRuntimeState(BaseModel):
@@ -764,10 +765,18 @@ class StoryWritingDefaults(BaseModel):
     # P2: Unified post-processing extractors (3 calls instead of 12+)
     enable_unified_extractors: bool = True
     enable_break_mechanism: bool = True
+    # 章节间连续性：写前位置/转场规则预检（默认路径）
+    enable_continuity_precheck: bool = True
+    # 文风增强：叙事张力与人物魅力正面指导
+    enable_tension_style: bool = True
+    # 章节目标字数：章节未单独设置时的全局默认（0=不限制）
+    default_target_word_count: int = Field(default=4000, ge=0)
+    # RAG 检索返回的相关片段数量
+    rag_top_k: int = Field(default=5, ge=1, le=20)
     enable_character_agents: bool = False  # 角色 Agent 涌现叙事
     agent_max_rounds: int = Field(default=4, ge=1, le=8)  # 每场景最大互动轮数
     # 网文风格与面板模板（可选）
-    enable_webnovel_style: bool = Field(default=False, description="启用网文爽点节奏与网络化表达")
+    enable_webnovel_style: bool = Field(default=True, description="启用网文爽点节奏与网络化表达")
     enable_panel_template: bool = Field(default=False, description="启用人物/系统面板统一模板")
 
 

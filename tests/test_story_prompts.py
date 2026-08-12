@@ -17,11 +17,13 @@ def _world_with_toggles(**toggles) -> World:
 
 
 class TestManuscriptPromptToggles:
-    def test_default_includes_punctuation_but_not_webnovel_or_panel(self):
+    def test_default_includes_punctuation_and_webnovel_but_not_panel(self):
         w = _world_with_toggles()
         s = manuscript_system(w, creative_mode="novel", person="third_person_limited")
         assert "中文标点硬规范" in s
-        assert "网文爽点与节奏要求" not in s
+        assert "网文爽点与节奏要求" in s
+        assert "叙事张力" in s
+        assert "人物魅力" in s
         assert "人物面板" not in s
 
     def test_webnovel_enabled_includes_webnovel_block(self):
@@ -33,7 +35,7 @@ class TestManuscriptPromptToggles:
         assert "人物面板" not in s
 
     def test_panel_enabled_includes_panel_template(self):
-        w = _world_with_toggles(enable_panel_template=True)
+        w = _world_with_toggles(enable_panel_template=True, enable_webnovel_style=False)
         s = manuscript_system(w, creative_mode="novel", person="third_person_limited")
         assert "中文标点硬规范" in s
         assert "人物面板" in s
@@ -50,7 +52,7 @@ class TestManuscriptPromptToggles:
 
 class TestChapterBeatsPromptToggles:
     def test_default_includes_punctuation_not_webnovel(self):
-        w = _world_with_toggles()
+        w = _world_with_toggles(enable_webnovel_style=False)
         s = chapter_beats_system(w, creative_mode="novel")
         assert "中文标点硬规范" in s
         assert "网文爽点与节奏要求" not in s
@@ -88,10 +90,14 @@ class TestPolisherPromptToggles:
 
 
 class TestWritingDefaultsSchema:
-    def test_new_toggles_default_to_false(self):
+    def test_new_toggles_defaults(self):
         wd = StoryWritingDefaults()
-        assert wd.enable_webnovel_style is False
+        assert wd.enable_webnovel_style is True
         assert wd.enable_panel_template is False
+        assert wd.enable_tension_style is True
+        assert wd.default_target_word_count == 4000
+        assert wd.rag_top_k == 5
+        assert wd.enable_continuity_precheck is True
 
 
 

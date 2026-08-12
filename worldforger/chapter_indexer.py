@@ -700,7 +700,12 @@ class ChapterIndexer:
                     "chunk_id": r.get("chunk_id", ""),
                     "unit_type": (r.get("metadata") or {}).get("unit_type", ""),
                     "source_type": (r.get("metadata") or {}).get("source_type", ""),
+                    "chapter_id": (r.get("metadata") or {}).get("chapter_id", ""),
+                    "chapter_title": (r.get("metadata") or {}).get("chapter_title", ""),
+                    "chapter_order": (r.get("metadata") or {}).get("chapter_order", 0),
+                    "scene_index": (r.get("metadata") or {}).get("scene_index", 0),
                     "chars": len(r.get("document", "") or ""),
+                    "document": (r.get("document", "") or "")[:800],
                     "distance": r.get("distance", 1.0),
                 }
                 for r in results

@@ -31,6 +31,7 @@ from worldforger.story.story_prompts import (
     manuscript_system,
     narrator_block,
     person_instruction,
+    resolve_target_word_count,
     sentiment_analysis_system,
 )
 from worldforger.story.story_store import (
@@ -376,7 +377,7 @@ async def generate_manuscript(
         user_effective = user[:60000] + "\n…(上下文已截断，请基于已有设定写作)"
 
     # ── Agent path: character-driven emergent narrative ──
-    target_words = ch.target_word_count if ch else 0
+    target_words = resolve_target_word_count(world, ch)
     dynamic_max_tokens = min(32768, max(4096, int(target_words * 2.5) + 500)) if target_words > 0 else 8192
     used_chunked_path = False
 
@@ -701,12 +702,14 @@ async def generate_manuscript_stream(
 
     # ── Stream the manuscript ──
     drain_timing_log()
+    stream_target_words = resolve_target_word_count(world, ch)
+    stream_max_tokens = min(32768, max(4096, int(stream_target_words * 2.5) + 500)) if stream_target_words > 0 else 8192
     yield {"type": "step", "phase": "manuscript", "label": "正在撰写文稿…", "index": 1, "total": 3}
     full_text_parts: list[str] = []
     async for token in chat_completion_stream(
         [{"role": "system", "content": system}, {"role": "user", "content": user}],
         temperature=0.75,
-        max_tokens=8192,
+        max_tokens=stream_max_tokens,
         timing_label="manuscript_generation",
     ):
         full_text_parts.append(token)
@@ -724,7 +727,7 @@ async def generate_manuscript_stream(
     for cont_round in range(2):
         if not _text_looks_truncated(reply):
             break
-        target_words_ = ch.target_word_count if ch else 0
+        target_words_ = resolve_target_word_count(world, ch)
         cont_max_tokens = min(16384, max(4096, int(target_words_ * 2.5) + 500)) if target_words_ > 0 else 8192
         continue_user = (
             f"请继续写下去，直到本章自然结束。从以下内容结尾接着写:\n"
@@ -1019,7 +1022,8 @@ async def _generate_manuscript_with_agents(
 
     # Call writer agent — use same dynamic sizing as normal path
     ch_num_real = next((c.order for c in world.story.chapters if c.id == chapter_id), 1)
-    target_wc = next((c.target_word_count for c in world.story.chapters if c.id == chapter_id), 0)
+    _wch = next((c for c in world.story.chapters if c.id == chapter_id), None)
+    target_wc = resolve_target_word_count(world, _wch)
     _writer_max_tokens = min(32768, max(8192, int(target_wc * 2.5) + 500)) if target_wc > 0 else 8192
     draft = await chat_completion(
         [{"role": "system", "content": writer_system},
@@ -1867,6 +1871,9 @@ async def _try_generate_summary_card(world: World, chapter_id: str, manuscript_t
         if "无法提取" in str(data.get("main_events", "")):
             return "摘要卡片：LLM 无法提取内容"
         data["chapter_id"] = chapter_id
+        # 结尾原文回声：规则截取，不走 LLM，保证下一章能看到本章真实结尾
+        tail = manuscript_text.strip()
+        data["ending_excerpt"] = tail[-400:] if len(tail) > 400 else tail
         ch = next((c for c in world.story.chapters if c.id == chapter_id), None)
         if ch:
             data["title"] = ch.title
@@ -1928,12 +1935,13 @@ async def _try_retrieve_rag_chunks(world: World, chapter_id: str, beat_text: str
         char_ids = _extract_character_ids_from_beat(world, beat_text)
         # 提取待推进伏笔 id
         fs_ids = _extract_foreshadowing_ids(world, chapter_id)
+        top_k = world.story.writing_defaults.rag_top_k
         return indexer.retrieve_for_chapter(
             chapter_id,
             beat_text=beat_text,
             character_ids=char_ids,
             foreshadowing_ids=fs_ids,
-            top_k=5,
+            top_k=top_k,
         )
     except Exception:
         return []

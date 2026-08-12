@@ -6079,6 +6079,55 @@ function renderRuntimeStates() {
 	  }
 	}
 
+	// ── RAG 检索预览面板 ──
+	async function queryRagPreview() {
+	  if (!state.world?.meta?.id) return;
+	  const resultsEl = $("storyChatRagResults");
+	  const btn = $("btnStoryChatRagQuery");
+	  const query = ($("storyChatRagQueryInput")?.value || "").trim();
+	  const topK = parseInt($("storyChatRagTopK")?.value || "5", 10);
+	  const body = { top_k: topK };
+	  if (query) {
+	    body.query = query;
+	  } else {
+	    const cid = storyChatActiveChapterId();
+	    if (!cid) {
+	      if (resultsEl) resultsEl.innerHTML = '<div class="muted tiny">请先选择章节，或输入自由查询文本。</div>';
+	      return;
+	    }
+	    body.chapter_id = cid;
+	  }
+	  if (btn) btn.disabled = true;
+	  if (resultsEl) resultsEl.innerHTML = '<div class="muted tiny">检索中…</div>';
+	  try {
+	    const data = await api(`/api/worlds/${state.world.meta.id}/story/rag/query`, {
+	      method: "POST",
+	      body: JSON.stringify(body),
+	    });
+	    const groups = data.groups || [];
+	    if (!groups.length) {
+	      resultsEl.innerHTML = '<div class="muted tiny">无检索结果（索引为空或无相关内容）。</div>';
+	      return;
+	    }
+	    const esc = escapeHtml;
+	    resultsEl.innerHTML = groups.map((g) => {
+	      const sim = (1 - (g.best_distance ?? 1)).toFixed(2);
+	      const chunks = (g.chunks || []).map((c) => {
+	        const csim = (1 - (c.distance ?? 1)).toFixed(2);
+	        const src = c.source_type === "manuscript" ? `场景#${(c.scene_index ?? 0) + 1}` : (c.source_type || "片段");
+	        return `<div class="rag-preview-chunk"><div class="rag-preview-chunk-meta muted tiny">${esc(src)} · 相关度 ${csim}</div><div class="rag-preview-chunk-text">${esc(c.text || "")}</div></div>`;
+	      }).join("");
+	      return `<div class="rag-preview-group"><div class="rag-preview-group-head">第${g.chapter_order || "?"}章「${esc(g.chapter_title || g.chapter_id)}」 <span class="muted tiny">最高相关度 ${sim}</span></div>${chunks}</div>`;
+	    }).join("");
+	  } catch (e) {
+	    if (resultsEl) resultsEl.innerHTML = `<div class="muted tiny">检索失败：${escapeHtml(e?.message || String(e))}</div>`;
+	  } finally {
+	    if (btn) btn.disabled = false;
+	  }
+	}
+
+	$("btnStoryChatRagQuery")?.addEventListener("click", () => { void queryRagPreview(); });
+
 
 // ═══════════════════════════════════════════════════════════════
 // Layer 4: 润色者 — GUI
@@ -7954,7 +8003,7 @@ function renderChapterStatusList() {
         <span class="story-ch-status-order">${escapeHtml(formatStoryChapterLabel(c, { includeTitle: false }))}</span>
         <span class="story-ch-status-title">${escapeHtml(c.title || c.id)}</span>
         ${wcDisplay}
-        <input type="number" class="story-ch-target-wc" data-chapter-id="${escapeAttr(c.id)}" value="${target || ''}" placeholder="目标" min="0" step="500" style="width:5em" title="目标字数（0=不限制）" aria-label="目标字数" />
+        <input type="number" class="story-ch-target-wc" data-chapter-id="${escapeAttr(c.id)}" value="${target || ''}" placeholder="默认4000" min="0" step="500" style="width:5em" title="目标字数（留空=全局默认 4000，0=不限制）" aria-label="目标字数" />
         <select class="story-ch-status-sel" data-chapter-id="${escapeAttr(c.id)}" aria-label="状态">${opts}</select>
       </div>`;
     }).join("");

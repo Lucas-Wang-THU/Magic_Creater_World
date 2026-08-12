@@ -52,6 +52,7 @@ def normalize_punctuation(text: str) -> tuple[str, list[str]]:
 # Mapping: halfwidth -> fullwidth
 _HALF_TO_FULL = {
     ",": "，",  # ，
+    ".": "。",  # 。
     "!": "！",  # ！
     "?": "？",  # ？
     ":": "：",  # ：
@@ -221,25 +222,20 @@ def _remove_spaces_around_cjk_punct(text: str, changes: list[str]) -> str:
 def _normalize_dialogue_tags(text: str, changes: list[str]) -> str:
     """Fix common dialogue tag punctuation issues.
 
-    "XX说" after a closing quote should have a comma before the quote.
-    Pattern: close-quote + speech-verb -> close-quote + comma + speech-verb
+    Closing quote followed by a speech tag (他说/她问/艾伦答道...) with no
+    sentence-final punctuation inside the quote gets a comma INSIDE the quote:
+    「“我们走吧”他说」 -> 「“我们走吧，”他说」.
+    The tag may include a subject (他/她/角色名， up to 4 chars) before the verb.
+    Quotes already ending with 。！？…… are left untouched (GB/T: a complete
+    quotation keeps its final punctuation inside the quote marks).
     """
-    result = text
-    modified = 0
-
-    # Pattern: closing quote followed directly by speech verb + content
-    # e.g. 他说"..." -> 他说，"..."  (already correct, just checking)
-    # e.g. "..."他说 -> "...，"他说
-    result = re.sub(
-        r'(”)([说答道问喊叫回应叹])',
-        r'\1，\2',
-        result,
+    result, n = re.subn(
+        r'([^。！？…”!?.])(”)([一-龥]{0,4}?[说答道问喊叫回应叹])',
+        r'\1，\2\3',
+        text,
     )
-    cnt = len(re.findall(r'”，[说答道问喊叫回应叹]', result))
-    modified = cnt
-
-    if modified:
-        changes.append(f"dialogue tag punctuation ({modified} places)")
+    if n:
+        changes.append(f"dialogue tag punctuation ({n} places)")
     return result
 
 

@@ -259,6 +259,16 @@ class StoryWritingDefaultsPatchBody(BaseModel):
     agent_max_rounds: int | None = Field(default=None, ge=1, le=8)
     enable_webnovel_style: bool | None = None
     enable_panel_template: bool | None = None
+    enable_continuity_precheck: bool | None = None
+    enable_tension_style: bool | None = None
+    default_target_word_count: int | None = Field(default=None, ge=0)
+    rag_top_k: int | None = Field(default=None, ge=1, le=20)
+
+
+class StoryRagQueryBody(BaseModel):
+    query: str = Field(default="", max_length=4000)
+    chapter_id: str | None = None
+    top_k: int | None = Field(default=None, ge=1, le=20)
 
 
 class StoryGenerateManuscriptBody(BaseModel):
@@ -1583,6 +1593,53 @@ def api_story_rag_stats(world_id: str) -> dict[str, object]:
         raise HTTPException(status_code=500, detail=str(e)) from e
     ready = stats.get("total_chunks", 0) > 0
     return {"ready": ready, **stats}
+
+
+@app.post("/api/worlds/{world_id}/story/rag/query")
+def api_story_rag_query(world_id: str, body: StoryRagQueryBody) -> dict[str, object]:
+    """RAG 检索预览：按章节（预览写该章时会检索到什么）或自由 query 检索 top-k
+    相关片段，按来源章节聚合返回（含片段正文与相关度）。"""
+    from worldforger.chapter_indexer import ChapterIndexer
+    from worldforger.story.story_service import _extract_character_ids_from_beat
+
+    w = _story_world_or_404(world_id)
+    top_k = body.top_k or w.story.writing_defaults.rag_top_k
+    indexer = ChapterIndexer(world_id)
+
+    if body.chapter_id:
+        ch = next((c for c in w.story.chapters if c.id == body.chapter_id), None)
+        if not ch:
+            raise HTTPException(status_code=404, detail="chapter not found")
+        beat = read_text(beat_path(world_id, ch.id))
+        char_ids = _extract_character_ids_from_beat(w, beat)
+        chunks = indexer.retrieve_for_chapter(
+            ch.id, beat_text=beat, character_ids=char_ids, top_k=top_k
+        )
+    elif body.query.strip():
+        chunks = indexer.retrieve(body.query.strip(), top_k=top_k)
+    else:
+        raise HTTPException(status_code=400, detail="请提供 query 或 chapter_id")
+
+    groups: dict[str, dict[str, object]] = {}
+    for r in chunks:
+        meta = r.get("metadata") or {}
+        cid = str(meta.get("chapter_id", "") or "(非章节内容)")
+        g = groups.setdefault(cid, {
+            "chapter_id": cid,
+            "chapter_title": meta.get("chapter_title", "") or cid,
+            "chapter_order": meta.get("chapter_order", 0),
+            "best_distance": r.get("distance", 1.0),
+            "chunks": [],
+        })
+        g["best_distance"] = min(g["best_distance"], r.get("distance", 1.0))
+        g["chunks"].append({
+            "text": (r.get("document", "") or "")[:800],
+            "distance": r.get("distance", 1.0),
+            "source_type": meta.get("source_type", ""),
+            "scene_index": meta.get("scene_index", 0),
+        })
+    ordered = sorted(groups.values(), key=lambda g: g["best_distance"])
+    return {"top_k": top_k, "result_count": len(chunks), "groups": ordered}
 
 
 # ── Polish-only (re-polish existing manuscript) ──────────────────────

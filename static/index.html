@@ -462,6 +462,28 @@
                   <span id="storyChatAgentStatus" style="margin-left:auto"></span>
                 </div>
               </div>
+              <!-- RAG 检索预览 -->
+              <div class="agent-panel" id="storyChatRagPanel">
+                <div class="agent-panel-head">
+                  <span class="agent-panel-title">&#x1F50E; RAG 检索预览</span>
+                  <button type="button" class="ghost tiny btn-ic" id="btnStoryChatRagQuery" title="检索与当前章相关的前文片段">
+                    <span class="ms" aria-hidden="true">search</span>查询
+                  </button>
+                </div>
+                <p class="agent-panel-desc">预览撰写当前章时会检索到的相关前文（按章节聚合），或输入自由文本查询。</p>
+                <div class="agent-panel-controls">
+                  <input type="text" id="storyChatRagQueryInput" placeholder="自由查询文本（留空则按当前章细纲检索）" style="flex:1;min-width:0" />
+                  <span class="muted tiny">top-k</span>
+                  <select id="storyChatRagTopK">
+                    <option value="3">3</option>
+                    <option value="5" selected>5</option>
+                    <option value="8">8</option>
+                    <option value="10">10</option>
+                    <option value="15">15</option>
+                  </select>
+                </div>
+                <div id="storyChatRagResults" class="rag-preview-results"></div>
+              </div>
                   <div class="story-budget-bar" id="storyChatBudgetBar" style="display:none">
                     <span class="story-budget-total" id="storyChatBudgetTotal"></span>
                     <span class="story-budget-detail" id="storyChatBudgetDetail"></span>

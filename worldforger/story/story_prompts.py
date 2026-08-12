@@ -313,6 +313,27 @@ def _punctuation_addon() -> str:
     )
 
 
+def _tension_charm_addon() -> str:
+    return (
+        "【叙事张力 — 正面要求】\n"
+        "- 每一场戏按「目标 → 障碍 → 转折」推进：角色想要某件事，遇到阻碍，局势发生意料之外的变化。\n"
+        "- 善用信息差：读者知道而角色不知道（或反之）时，让这种落差制造紧张感，不要急于填平。\n"
+        "- 每章至少有一处冲突升级或悬念加码——哪怕是日常戏，也要有「什么变了」。\n"
+        "- 压力要具体：倒计时、资源耗尽、第三方逼近，比抽象的「气氛紧张」有效得多。\n"
+        "- 章末钩子必须具体：一个悬而未决的动作、一句没说完的话、一个新出现的威胁；\n"
+        "  禁止用空泛的抒情或感慨收尾。\n"
+        "- 对话即交锋：重要对话里双方各有目的，有试探、有回避、有攻防，不是互相传递信息。\n"
+        "\n【人物魅力 — 正面要求】\n"
+        "- 每个主要角色要有可辨识的语言节奏与用词习惯（参考「角色语言档案」），\n"
+        "  遮住名字也能看出是谁在说话。\n"
+        "- 用微动作和细节刻画人物：整理袖口、避开视线、把硬币转了又转——比「他很紧张」有力。\n"
+        "- 写潜台词：人物嘴上说的和心里想的可以不一致，让读者从措辞的裂缝里读出真意。\n"
+        "- 让缺陷驱动选择：角色的决定应符合其缺陷与执念（参考「角色缺陷」），而非永远做正确的事。\n"
+        "- 给角色「高光时刻」：每几章让至少一名角色做出符合其性格的、令人印象深刻的选择或台词。\n"
+        "- 反派/对立面要有自洽的逻辑与魅力，不写脸谱化的蠢坏。\n"
+    )
+
+
 def _webnovel_style_addon() -> str:
     return (
         "【网文爽点与节奏要求】\n"
@@ -365,6 +386,8 @@ def manuscript_system(world: World, *, creative_mode: str | None, person: StoryP
     wd = world.story.writing_defaults
     extras = []
     extras.append(_punctuation_addon())
+    if wd.enable_tension_style:
+        extras.append(_tension_charm_addon())
     if wd.enable_webnovel_style:
         extras.append(_webnovel_style_addon())
     if wd.enable_panel_template:
@@ -518,7 +541,8 @@ def chapter_summary_system(world: World) -> str:
         '  "ending_hook": "结尾钩子（本章结束时未解决的悬念，30-80 字）"\n'
         "}\n"
         "注意：\n"
-        "- character_state_changes 仅列出本章中状态发生变化的角色，未出场或状态无变化的角色不列出。\n"
+        "- character_state_changes 必须逐一列出本章所有出场角色（包括状态无明显变化的角色），每项的 location_after 必须写本章结尾时该角色所在的具体地点，这是下一章承接的关键；未出场角色不列出。\n"
+        "- 若角色在本章获得/失去关键物品、受伤或身体状态变化，务必写入 new_items 或 goal_change。\n"
         "- foreshadowing_planted/resolved 中填伏笔的 id（如 fs_xxx），无则写空数组。\n"
     )
 
@@ -1592,6 +1616,8 @@ def format_runtime_states(world: World, chapter_id: str = "") -> str:
     states = get_character_runtime_states(world)
     if not states:
         return ""
+    # chapter_id → order 映射，用于标注状态新鲜度（"截至第 N 章"）
+    order_by_id = {c.id: c.order for c in world.story.chapters}
     lines = ["【人物当前状态（运行时追踪）】"]
     for s in states:
         rs = s.get("runtime_state", {})
@@ -1600,7 +1626,12 @@ def format_runtime_states(world: World, chapter_id: str = "") -> str:
         loc = rs.get("current_location", "?")
         goal = rs.get("current_goal", "?")
         emo = rs.get("emotional_state", "?")
-        lines.append(f"- {s.get('name', '?')}({s.get('id', '')})：位置={loc}，目标={goal}，情绪={emo}")
+        freshness = ""
+        last_ch = rs.get("last_updated_chapter", "")
+        if last_ch:
+            order = order_by_id.get(last_ch)
+            freshness = f"（截至第{order}章）" if order else f"（截至 {last_ch}）"
+        lines.append(f"- {s.get('name', '?')}({s.get('id', '')}){freshness}：位置={loc}，目标={goal}，情绪={emo}")
     return "\n".join(lines)
 
 
@@ -1661,6 +1692,13 @@ def _chars_in_beat(world, beat_text):
     return ids
 
 
+def resolve_target_word_count(world, ch) -> int:
+    """章节目标字数：章节级设置优先，未设置时用全局默认（0=不限制）。"""
+    if ch is not None and ch.target_word_count > 0:
+        return ch.target_word_count
+    return world.story.writing_defaults.default_target_word_count
+
+
 def build_hard_context(world, chapter_id, beat_text):
     """Rule-based extraction of MUST-HAVE context. Never truncated."""
     from worldforger.story.story_store import summaries_before
@@ -1671,11 +1709,40 @@ def build_hard_context(world, chapter_id, beat_text):
     if beat_text.strip():
         lines.append(f'【本章细纲】{beat_text.strip()}')
 
-    # 2. Previous chapter ending (look back up to 5)
+    # 2. Previous chapter ending snapshot (look back up to 5)
+    # 完整注入上一章结尾交接状态（不截断）：结尾钩子全文 + 各角色结尾位置/情绪/物品 + 结尾原文回声。
     cards = summaries_before(world.meta.id, chapter_id, 1, world)
     if cards:
         c = cards[0]
-        lines.append(f'【前情】{c.get("main_events","")[:200]} | 钩子: {c.get("ending_hook","")[:100]}')
+        prev_title = c.get("title", "") or "上一章"
+        prev_lines = [f'【前情交接】上一章「{prev_title}」的结尾状态（本章必须承接，不得矛盾）：']
+        if c.get("main_events"):
+            prev_lines.append(f'上章事件：{c.get("main_events", "")[:300]}')
+        if c.get("ending_hook"):
+            prev_lines.append(f'结尾钩子：{c["ending_hook"]}')
+        changes = c.get("character_state_changes") or []
+        if isinstance(changes, list) and changes:
+            prev_lines.append('上章结尾各角色状态：')
+            for chg in changes:
+                if not isinstance(chg, dict):
+                    continue
+                name = chg.get("name") or chg.get("char_id", "?")
+                loc = chg.get("location_after") or chg.get("location_before") or "未知"
+                emo = chg.get("emotion_after") or ""
+                items = chg.get("new_items") or ""
+                goal = chg.get("goal_change") or ""
+                entry = f'- {name}：结尾位于「{loc}」'
+                if emo:
+                    entry += f'，情绪 {emo}'
+                if items and items != "无":
+                    entry += f'，物品/能力变化：{items}'
+                if goal and goal != "无变化":
+                    entry += f'，目标变化：{goal}'
+                prev_lines.append(entry)
+        excerpt = (c.get("ending_excerpt") or "").strip()
+        if excerpt:
+            prev_lines.append(f'上章结尾原文：\n{excerpt}')
+        lines.append("\n".join(prev_lines))
 
     # 3. Characters in this beat + their state
     chars_in_beat = set()
@@ -1766,7 +1833,17 @@ def build_manuscript_context_debug(
     if hard.strip():
         blocks.append(ManuscriptContextBlock("规则抽取", hard, "hard", priority=95, hard=True))
 
-    target = ch.target_word_count if ch else 0
+    # 写前连续性预检：上章结尾位置 vs 本章细纲场景的转场提醒
+    if world.story.writing_defaults.enable_continuity_precheck:
+        from worldforger.story.continuity_precheck import build_transition_note
+
+        transition_note = build_transition_note(world, chapter_id, beat_text)
+        if transition_note:
+            blocks.append(ManuscriptContextBlock(
+                "转场要求", transition_note, "hard", priority=96, hard=True,
+            ))
+
+    target = resolve_target_word_count(world, ch)
     if target > 0:
         blocks.append(ManuscriptContextBlock(
             "字数要求",
@@ -1850,6 +1927,16 @@ def build_manuscript_context_debug(
                 min_chars=700,
             ))
 
+    # 前情摘要（prev_summary）：由上一章收尾/上下文重算时生成，此前未注入，现接入
+    if ch and ch.prev_summary and ch.prev_summary.strip():
+        blocks.append(ManuscriptContextBlock(
+            "前情摘要",
+            f"【前情摘要】\n{ch.prev_summary.strip()}",
+            "chapter",
+            priority=85,
+            min_chars=600,
+        ))
+
     arc_text = _build_arc_summary_context(world, chapter_id)
     if arc_text:
         blocks.append(ManuscriptContextBlock("阶段摘要", arc_text, "chapter", priority=65, min_chars=900))
@@ -1858,6 +1945,21 @@ def build_manuscript_context_debug(
     book_summary = build_book_summary(world)
     if book_summary.strip():
         blocks.append(ManuscriptContextBlock("全局叙事摘要", book_summary, "archival", priority=70, min_chars=900))
+
+    # 前章审校遗留问题回流：上一章被审出的 critical 问题，本章不得延续并应自然修正
+    from worldforger.story.story_store import chapters_before
+
+    prev_chs = chapters_before(world, chapter_id, 1)
+    if prev_chs and prev_chs[0].consistency_report:
+        critical = [i for i in prev_chs[0].consistency_report.issues if i.severity == "critical"]
+        if critical:
+            issue_lines = [f"- [{i.category}] {i.description}" + (f"（建议：{i.suggestion}）" if i.suggestion else "")
+                           for i in critical[:6]]
+            leftover = "【前章遗留问题】上一章审校发现以下严重一致性问题：\n" + "\n".join(issue_lines)
+            leftover += "\n本章写作不得延续上述错误，并应在不突兀的前提下自然修正（如角色位置、物品归属）。"
+            blocks.append(ManuscriptContextBlock(
+                "前章遗留问题", leftover[:1500], "archival", priority=78, min_chars=500,
+            ))
 
     if world.story.writing_defaults.enable_knowledge_track:
         kb = format_knowledge_boundaries(world, chapter_id)

@@ -7,12 +7,22 @@ from io import BytesIO
 from pathlib import Path
 
 from worldforger.schemas import World
+from worldforger.punctuation_normalize import normalize_punctuation
 from worldforger.story.story_store import (
     macro_outline_path,
     manuscript_path,
     read_text,
     sorted_chapters,
 )
+
+
+def _read_manuscript_normalized(wid: str, chapter_id: str) -> str:
+    """读取章节正文并做标点规范化（导出兜底，不改磁盘原文）。"""
+    text = read_text(manuscript_path(wid, chapter_id))
+    if not text.strip():
+        return text
+    normalized, _changes = normalize_punctuation(text)
+    return normalized
 
 
 def _strip_markdown_for_plain(text: str) -> str:
@@ -112,7 +122,7 @@ def export_epub(world: World) -> bytes:
 
     # Chapter files
     for ch in chapters:
-        ch_text = read_text(manuscript_path(wid, ch.id))
+        ch_text = _read_manuscript_normalized(wid, ch.id)
         if not ch_text.strip():
             continue
         ch_html = _markdown_to_html(ch_text)
@@ -187,7 +197,7 @@ def export_docx(world: World) -> bytes:
 
     # Chapters
     for ch in chapters:
-        ch_text = read_text(manuscript_path(wid, ch.id))
+        ch_text = _read_manuscript_normalized(wid, ch.id)
         if not ch_text.strip():
             continue
         ch_title = ch.title or f"Chapter {ch.order}"
@@ -224,7 +234,7 @@ def export_markdown(world: World) -> str:
         parts.append("\n---\n")
 
     for ch in chapters:
-        ch_text = read_text(manuscript_path(wid, ch.id))
+        ch_text = _read_manuscript_normalized(wid, ch.id)
         if not ch_text.strip():
             continue
         parts.append(f"## {ch.title or f'Chapter {ch.order}'}\n")

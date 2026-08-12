@@ -9628,3 +9628,38 @@ html[data-theme="dark"] .ccrg-errors { background: #3b1f24; border-color: #7f1d1
   .story-write-bar-options { align-items: stretch; }
   .story-write-bar-chk { flex: 1 1 130px; }
 }
+
+/* ── RAG 检索预览面板 ── */
+.rag-preview-results {
+  max-height: 320px;
+  overflow-y: auto;
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.rag-preview-group {
+  border: 1px solid var(--line, #2a3441);
+  border-radius: 8px;
+  padding: 8px 10px;
+}
+.rag-preview-group-head {
+  font-weight: 600;
+  font-size: 13px;
+  margin-bottom: 6px;
+}
+.rag-preview-chunk {
+  margin: 6px 0;
+  padding: 6px 8px;
+  background: rgba(127, 127, 127, 0.08);
+  border-radius: 6px;
+}
+.rag-preview-chunk-meta {
+  margin-bottom: 2px;
+}
+.rag-preview-chunk-text {
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
